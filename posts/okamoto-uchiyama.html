@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Implementing the Okamoto-Uchiyama cryptosystem in Rust :: Rog3rSm1th — blog</title>
+  <meta name="description" content="The Okamoto-Uchiyama cryptosystem is a semantically secure, asymmetric encryption algorithm introduced in 1998 by Tatsuaki Okamoto and Shigenori Uchiyama. It is additively homomorphic: multiplying two ciphertexts adds their plaintexts, so you can add encrypted values without decrypting them.">
+  <meta property="og:description" content="The Okamoto-Uchiyama cryptosystem is a semantically secure, asymmetric encryption algorithm introduced in 1998 by Tatsuaki Okamoto and Shigenori Uchiyama. It is additively homomorphic: multiplying two ciphertexts adds their plaintexts, so you can add encrypted values without decrypting them.">
+  <meta property="og:title" content="Implementing the Okamoto-Uchiyama cryptosystem in Rust :: Rog3rSm1th — blog">
+  <meta property="og:site_name" content="Rog3rSm1th">
+  <meta property="og:type" content="article">
+  <meta property="article:published_time" content="2023-02-25">
+  <link rel="canonical" href="https://Rog3rSm1th.github.io/posts/okamoto-uchiyama.html">
+  <link rel="icon" href="../img/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="../img/apple-touch-icon.png">
+  <link rel="alternate" type="application/rss+xml" href="../index.xml" title="Rog3rSm1th">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="top">
+<p><a href="../index.html">antonin</a></p>
+<nav><a href="../index.html#about">about</a> <a href="../index.html#projects">projects</a> <a href="../index.html#archive">archive</a></nav>
+</header>
+  <main>
+<article>
+<h1>Implementing the Okamoto-Uchiyama cryptosystem in Rust</h1>
+<p class="meta"><time datetime="2023-02-25">2023-02-25</time></p>
+
+<p>The <strong>Okamoto-Uchiyama cryptosystem</strong> is a semantically secure, asymmetric encryption algorithm introduced in 1998 by Tatsuaki Okamoto and Shigenori Uchiyama. It is <em>additively homomorphic</em>: multiplying two ciphertexts adds their plaintexts, so you can add encrypted values without decrypting them.</p>
+
+<p>While searching GitHub for implementations of this algorithm, I found only two, in Python and Go, both at the proof-of-concept stage. I was also looking for a project to get my hands on Rust, so I decided to <a href="https://github.com/Rog3rSm1th/okamoto-uchiyama-rust">write my own</a>.</p>
+
+<p>Table of contents:</p>
+
+<ol>
+<li><a href="#-the-cryptosystem">The cryptosystem</a></li>
+<li><a href="#-encrypt-and-decrypt">Encrypt and decrypt</a></li>
+<li><a href="#-homomorphic-">Homomorphic?</a></li>
+<li><a href="#-cool-things-i-discovered-while-creating-this-project">Cool things I discovered while creating this project</a></li>
+</ol>
+
+<h2 id="-the-cryptosystem">The cryptosystem</h2>
+
+<p>This is a description in broad brush strokes. For a more formal definition, see the <a href="https://citeseerx.ist.psu.edu/document?repid=rep1&amp;type=pdf&amp;doi=9e0487863dc2be542d2c4937ddb5966792cd3d12">original publication</a>.</p>
+
+<h3 id="generate-a-key-pair">Generate a key pair</h3>
+
+<p>A public/private key pair is generated as follows:</p>
+
+<ol>
+<li>Generate two large primes <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>p</mi></mrow><annotation encoding="application/x-tex">p</annotation></semantics></math> and <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>q</mi></mrow><annotation encoding="application/x-tex">q</annotation></semantics></math>.</li>
+<li>Compute <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>n</mi><mo>=</mo><msup><mi>p</mi><mn>2</mn></msup><mi>q</mi></mrow><annotation encoding="application/x-tex">n=p^{2}q</annotation></semantics></math>.</li>
+<li>Choose a random integer <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>g</mi><mo>∈</mo><mo stretchy="false">{</mo><mn>2</mn><mo>…</mo><mi>n</mi><mo>−</mo><mn>1</mn><mo stretchy="false">}</mo></mrow><annotation encoding="application/x-tex">g\in \{2\dots n-1\}</annotation></semantics></math> such that <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>g</mi><mrow><mi>p</mi><mo>−</mo><mn>1</mn></mrow></msup><mo>≢</mo><mn>1</mn><mspace></mspace><mspace width="0.4444em"/><mo stretchy="false">(</mo><mrow><mi mathvariant="normal">m</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">d</mi></mrow><mspace width="0.3333em"/><msup><mi>p</mi><mn>2</mn></msup><mo stretchy="false">)</mo></mrow><annotation encoding="application/x-tex">g^{p-1}\not\equiv 1 \pmod{p^{2}}</annotation></semantics></math>.</li>
+<li>Compute <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>h</mi><mo>=</mo><msup><mi>g</mi><mi>n</mi></msup><mtext> </mtext><mo lspace="0.22em" rspace="0.22em"><mrow><mi mathvariant="normal">m</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">d</mi></mrow></mo><mtext> </mtext><mi>n</mi></mrow><annotation encoding="application/x-tex">h=g^{n}\bmod n</annotation></semantics></math>.</li>
+</ol>
+
+<p>The public key is then <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false">(</mo><mi>n</mi><mo separator="true">,</mo><mi>g</mi><mo separator="true">,</mo><mi>h</mi><mo stretchy="false">)</mo></mrow><annotation encoding="application/x-tex">(n,g,h)</annotation></semantics></math> and the private key is <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false">(</mo><mi>p</mi><mo separator="true">,</mo><mi>q</mi><mo stretchy="false">)</mo></mrow><annotation encoding="application/x-tex">(p,q)</annotation></semantics></math>.</p>
+
+<div class="code"><pre tabindex="0"><code class="language-rust"><span class="k">use</span> num_bigint_dig::BigUint;
+<span class="k">use</span> okamoto_uchiyama::{OkamotoUchiyama, PrivateKey, PublicKey};
+
+<span class="c">// Initialization
+</span><span class="c">// In this example we use a 1024-bit key
+</span><span class="k">let</span> length <span class="k">=</span> okamoto_uchiyama::key::KeySize::Bits1024;
+<span class="k">let</span> okamoto_uchiyama <span class="k">=</span> OkamotoUchiyama::init(length);
+
+<span class="c">// Generate the key pair
+</span><span class="k">let</span> private_key <span class="k">=</span> okamoto_uchiyama.generate_private_key();
+<span class="k">let</span> public_key <span class="k">=</span> private_key.public_key.clone();
+</code></pre></div>
+
+<p>Keys can be 512, 1024, 2048 or 4096 bits long, using <code>KeySize::Bits512</code>, <code>KeySize::Bits1024</code>, <code>KeySize::Bits2048</code> or <code>KeySize::Bits4096</code> from <code>okamoto_uchiyama::key</code>.</p>
+
+<h3 id="load-existing-keys">Load existing keys</h3>
+
+<p>You can also load existing private and public keys:</p>
+
+<div class="code"><pre tabindex="0"><code class="language-rust"><span class="k">use</span> num_bigint_dig::BigUint;
+<span class="k">use</span> okamoto_uchiyama::{OkamotoUchiyama, PrivateKey, PublicKey};
+
+<span class="k">let</span> public_key <span class="k">=</span> PublicKey::new(
+    <span class="k">&amp;</span>BigUint::from(<span class="n">9432233159</span><span class="k">u64</span>),
+    <span class="k">&amp;</span>BigUint::from(<span class="n">8083706871</span><span class="k">u64</span>),
+    <span class="k">&amp;</span>BigUint::from(<span class="n">7988052977</span><span class="k">u64</span>),
+);
+<span class="k">let</span> private_key <span class="k">=</span> PrivateKey::new(
+    <span class="k">&amp;</span>public_key,
+    <span class="k">&amp;</span>BigUint::from(<span class="n">2003</span><span class="k">u64</span>),
+    <span class="k">&amp;</span>BigUint::from(<span class="n">2351</span><span class="k">u64</span>),
+);
+</code></pre></div>
+
+<h2 id="-encrypt-and-decrypt">Encrypt and decrypt</h2>
+
+<h3 id="encryption">Encryption</h3>
+
+<p>A message <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>m</mi><mo>&lt;</mo><mi>p</mi></mrow><annotation encoding="application/x-tex">m&lt;p</annotation></semantics></math> is encrypted with the public key <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false">(</mo><mi>n</mi><mo separator="true">,</mo><mi>g</mi><mo separator="true">,</mo><mi>h</mi><mo stretchy="false">)</mo></mrow><annotation encoding="application/x-tex">(n,g,h)</annotation></semantics></math> as follows:</p>
+
+<ol>
+<li>Choose a random integer <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>r</mi><mo>∈</mo><mo stretchy="false">{</mo><mn>1</mn><mo>…</mo><mi>n</mi><mo>−</mo><mn>1</mn><mo stretchy="false">}</mo></mrow><annotation encoding="application/x-tex">r\in \{1\dots n-1\}</annotation></semantics></math>.</li>
+<li>Compute <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>c</mi><mo>=</mo><msup><mi>g</mi><mi>m</mi></msup><msup><mi>h</mi><mi>r</mi></msup><mtext> </mtext><mo lspace="0.22em" rspace="0.22em"><mrow><mi mathvariant="normal">m</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">d</mi></mrow></mo><mtext> </mtext><mi>n</mi></mrow><annotation encoding="application/x-tex">c=g^{m}h^{r}\bmod n</annotation></semantics></math>.</li>
+</ol>
+
+<p>The value <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>c</mi></mrow><annotation encoding="application/x-tex">c</annotation></semantics></math> is the encryption of <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>m</mi></mrow><annotation encoding="application/x-tex">m</annotation></semantics></math>.</p>
+
+<h3 id="decryption">Decryption</h3>
+
+<p>An encrypted message <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>c</mi></mrow><annotation encoding="application/x-tex">c</annotation></semantics></math> is decrypted with the private key <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false">(</mo><mi>p</mi><mo separator="true">,</mo><mi>q</mi><mo stretchy="false">)</mo></mrow><annotation encoding="application/x-tex">(p,q)</annotation></semantics></math> as follows:</p>
+
+<ol>
+<li>Compute <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>a</mi><mo>=</mo><mstyle displaystyle="true" scriptlevel="0"><mfrac><mrow><mo stretchy="false">(</mo><msup><mi>c</mi><mrow><mi>p</mi><mo>−</mo><mn>1</mn></mrow></msup><mtext> </mtext><mo lspace="0.22em" rspace="0.22em"><mrow><mi mathvariant="normal">m</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">d</mi></mrow></mo><mtext> </mtext><msup><mi>p</mi><mn>2</mn></msup><mo stretchy="false">)</mo><mo>−</mo><mn>1</mn></mrow><mi>p</mi></mfrac></mstyle></mrow><annotation encoding="application/x-tex">a=\dfrac{(c^{p-1}\bmod p^{2})-1}{p}</annotation></semantics></math>.</li>
+<li>Compute <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>b</mi><mo>=</mo><mstyle displaystyle="true" scriptlevel="0"><mfrac><mrow><mo stretchy="false">(</mo><msup><mi>g</mi><mrow><mi>p</mi><mo>−</mo><mn>1</mn></mrow></msup><mtext> </mtext><mo lspace="0.22em" rspace="0.22em"><mrow><mi mathvariant="normal">m</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">d</mi></mrow></mo><mtext> </mtext><msup><mi>p</mi><mn>2</mn></msup><mo stretchy="false">)</mo><mo>−</mo><mn>1</mn></mrow><mi>p</mi></mfrac></mstyle></mrow><annotation encoding="application/x-tex">b=\dfrac{(g^{p-1}\bmod p^{2})-1}{p}</annotation></semantics></math>. Both <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>a</mi></mrow><annotation encoding="application/x-tex">a</annotation></semantics></math> and <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>b</mi></mrow><annotation encoding="application/x-tex">b</annotation></semantics></math> are integers.</li>
+<li>Use the extended Euclidean algorithm to compute the inverse of <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>b</mi></mrow><annotation encoding="application/x-tex">b</annotation></semantics></math> modulo <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>p</mi></mrow><annotation encoding="application/x-tex">p</annotation></semantics></math>: <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>b</mi><mo mathvariant="normal" lspace="0em" rspace="0em">′</mo></msup><mo>=</mo><msup><mi>b</mi><mrow><mo>−</mo><mn>1</mn></mrow></msup><mtext> </mtext><mo lspace="0.22em" rspace="0.22em"><mrow><mi mathvariant="normal">m</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">d</mi></mrow></mo><mtext> </mtext><mi>p</mi></mrow><annotation encoding="application/x-tex">b&#x27;=b^{-1}\bmod p</annotation></semantics></math>.</li>
+<li>Compute <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>m</mi><mo>=</mo><mi>a</mi><msup><mi>b</mi><mo mathvariant="normal" lspace="0em" rspace="0em">′</mo></msup><mtext> </mtext><mo lspace="0.22em" rspace="0.22em"><mrow><mi mathvariant="normal">m</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">d</mi></mrow></mo><mtext> </mtext><mi>p</mi></mrow><annotation encoding="application/x-tex">m=ab&#x27;\bmod p</annotation></semantics></math>.</li>
+</ol>
+
+<p>The value <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>m</mi></mrow><annotation encoding="application/x-tex">m</annotation></semantics></math> is the decryption of <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>c</mi></mrow><annotation encoding="application/x-tex">c</annotation></semantics></math>.</p>
+
+<div class="code"><pre tabindex="0"><code class="language-rust"><span class="k">use</span> num_bigint_dig::BigUint;
+<span class="k">use</span> okamoto_uchiyama::{OkamotoUchiyama, PrivateKey, PublicKey};
+
+<span class="k">let</span> cleartext <span class="k">=</span> BigUint::from(<span class="n">6</span><span class="k">u64</span>);
+
+<span class="c">// Initialization
+</span><span class="k">let</span> length <span class="k">=</span> okamoto_uchiyama::key::KeySize::Bits1024;
+<span class="k">let</span> okamoto_uchiyama <span class="k">=</span> OkamotoUchiyama::init(length);
+
+<span class="c">// Generate the key pair
+</span><span class="k">let</span> private_key <span class="k">=</span> okamoto_uchiyama.generate_private_key();
+<span class="k">let</span> public_key <span class="k">=</span> private_key.public_key.clone();
+
+<span class="c">// Encrypt and decrypt
+</span><span class="k">let</span> c <span class="k">=</span> OkamotoUchiyama::encrypt(<span class="k">&amp;</span>cleartext, <span class="k">&amp;</span>public_key);
+<span class="k">let</span> m <span class="k">=</span> OkamotoUchiyama::decrypt(<span class="k">&amp;</span>c, <span class="k">&amp;</span>private_key);
+</code></pre></div>
+
+<h2 id="-homomorphic-">Homomorphic?</h2>
+
+<blockquote><p><strong>Homomorphic encryption</strong> allows computations to be performed on encrypted data without first decrypting it. Once decrypted, the result is identical to that of the same operations performed on the unencrypted data.</p></blockquote>
+
+<p>A notable feature of the Okamoto-Uchiyama cryptosystem is its homomorphic properties. It is, however, only <strong>partially homomorphic</strong>: you can add encrypted values together, but not multiply them.</p>
+
+<h3 id="add-two-encrypted-ciphertexts">Add two encrypted messages</h3>
+
+<p>The product of two ciphertexts decrypts to the sum of their plaintexts. The sum is computed modulo <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>p</mi></mrow><annotation encoding="application/x-tex">p</annotation></semantics></math>, so it must stay below <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>p</mi></mrow><annotation encoding="application/x-tex">p</annotation></semantics></math> to be recovered exactly:</p>
+
+<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>D</mi><mo fence="false" stretchy="true" minsize="1.2em" maxsize="1.2em">(</mo><mi>E</mi><mo stretchy="false">(</mo><msub><mi>m</mi><mn>1</mn></msub><mo stretchy="false">)</mo><mo>⋅</mo><mi>E</mi><mo stretchy="false">(</mo><msub><mi>m</mi><mn>2</mn></msub><mo stretchy="false">)</mo><mo fence="false" stretchy="true" minsize="1.2em" maxsize="1.2em">)</mo><mo>=</mo><msub><mi>m</mi><mn>1</mn></msub><mo>+</mo><msub><mi>m</mi><mn>2</mn></msub><mtext> </mtext><mo lspace="0.22em" rspace="0.22em"><mrow><mi mathvariant="normal">m</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">d</mi></mrow></mo><mtext> </mtext><mi>p</mi></mrow><annotation encoding="application/x-tex">D\big(E(m_1) \cdot E(m_2)\big) = m_1 + m_2 \bmod p</annotation></semantics></math>
+
+<div class="code"><pre tabindex="0"><code class="language-rust"><span class="k">use</span> num_bigint_dig::BigUint;
+<span class="k">use</span> okamoto_uchiyama::{OkamotoUchiyama, PrivateKey, PublicKey};
+
+<span class="k">let</span> m1 <span class="k">=</span> BigUint::from(<span class="n">6</span><span class="k">u64</span>);
+<span class="k">let</span> m2 <span class="k">=</span> BigUint::from(<span class="n">7</span><span class="k">u64</span>);
+
+<span class="c">// Initialization
+</span><span class="k">let</span> length <span class="k">=</span> okamoto_uchiyama::key::KeySize::Bits1024;
+<span class="k">let</span> okamoto_uchiyama <span class="k">=</span> OkamotoUchiyama::init(length);
+
+<span class="c">// Generate the key pair
+</span><span class="k">let</span> private_key <span class="k">=</span> okamoto_uchiyama.generate_private_key();
+<span class="k">let</span> public_key <span class="k">=</span> private_key.public_key.clone();
+
+<span class="k">let</span> c1 <span class="k">=</span> OkamotoUchiyama::encrypt(<span class="k">&amp;</span>m1, <span class="k">&amp;</span>public_key);
+<span class="k">let</span> c2 <span class="k">=</span> OkamotoUchiyama::encrypt(<span class="k">&amp;</span>m2, <span class="k">&amp;</span>public_key);
+
+<span class="k">let</span> c1_c2 <span class="k">=</span> public_key.homomorphic_encrypt_two(<span class="k">&amp;</span>c1, <span class="k">&amp;</span>c2).unwrap();
+<span class="c">// Result is m1 + m2 = 6 + 7 = 13
+</span><span class="k">let</span> decrypted_c1_c2 <span class="k">=</span> OkamotoUchiyama::decrypt(<span class="k">&amp;</span>c1_c2, <span class="k">&amp;</span>private_key);
+</code></pre></div>
+
+<h3 id="add-multiple-encrypted-ciphertexts">Add multiple encrypted messages</h3>
+
+<p>The same goes for any number of ciphertexts:</p>
+
+<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>D</mi><mo fence="false" stretchy="true" minsize="1.2em" maxsize="1.2em">(</mo><mi>E</mi><mo stretchy="false">(</mo><msub><mi>m</mi><mn>1</mn></msub><mo stretchy="false">)</mo><mo>⋅</mo><mi>E</mi><mo stretchy="false">(</mo><msub><mi>m</mi><mn>2</mn></msub><mo stretchy="false">)</mo><mo>⋯</mo><mi>E</mi><mo stretchy="false">(</mo><msub><mi>m</mi><mi>n</mi></msub><mo stretchy="false">)</mo><mo fence="false" stretchy="true" minsize="1.2em" maxsize="1.2em">)</mo><mo>=</mo><msub><mi>m</mi><mn>1</mn></msub><mo>+</mo><msub><mi>m</mi><mn>2</mn></msub><mo>+</mo><mo>⋯</mo><mo>+</mo><msub><mi>m</mi><mi>n</mi></msub><mtext> </mtext><mo lspace="0.22em" rspace="0.22em"><mrow><mi mathvariant="normal">m</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">d</mi></mrow></mo><mtext> </mtext><mi>p</mi></mrow><annotation encoding="application/x-tex">D\big(E(m_1) \cdot E(m_2) \cdots E(m_n)\big) = m_1 + m_2 + \dots + m_n \bmod p</annotation></semantics></math>
+
+<div class="code"><pre tabindex="0"><code class="language-rust"><span class="k">use</span> num_bigint_dig::BigUint;
+<span class="k">use</span> okamoto_uchiyama::{OkamotoUchiyama, PrivateKey, PublicKey};
+
+<span class="k">let</span> m1 <span class="k">=</span> BigUint::from(<span class="n">6</span><span class="k">u64</span>);
+<span class="k">let</span> m2 <span class="k">=</span> BigUint::from(<span class="n">7</span><span class="k">u64</span>);
+<span class="k">let</span> m3 <span class="k">=</span> BigUint::from(<span class="n">8</span><span class="k">u64</span>);
+
+<span class="c">// Initialization
+</span><span class="k">let</span> length <span class="k">=</span> okamoto_uchiyama::key::KeySize::Bits1024;
+<span class="k">let</span> okamoto_uchiyama <span class="k">=</span> OkamotoUchiyama::init(length);
+
+<span class="c">// Generate the key pair
+</span><span class="k">let</span> private_key <span class="k">=</span> okamoto_uchiyama.generate_private_key();
+<span class="k">let</span> public_key <span class="k">=</span> private_key.public_key.clone();
+
+<span class="k">let</span> c1 <span class="k">=</span> OkamotoUchiyama::encrypt(<span class="k">&amp;</span>m1, <span class="k">&amp;</span>public_key);
+<span class="k">let</span> c2 <span class="k">=</span> OkamotoUchiyama::encrypt(<span class="k">&amp;</span>m2, <span class="k">&amp;</span>public_key);
+<span class="k">let</span> c3 <span class="k">=</span> OkamotoUchiyama::encrypt(<span class="k">&amp;</span>m3, <span class="k">&amp;</span>public_key);
+
+<span class="k">let</span> c1_c2_c3 <span class="k">=</span> public_key
+    .homomorphic_encrypt_multiple(vec<span class="k">!</span>[<span class="k">&amp;</span>c1, <span class="k">&amp;</span>c2, <span class="k">&amp;</span>c3])
+    .unwrap();
+
+<span class="c">// Result is m1 + m2 + m3 = 6 + 7 + 8 = 21
+</span><span class="k">let</span> decrypted_c1_c2_c3 <span class="k">=</span> OkamotoUchiyama::decrypt(<span class="k">&amp;</span>c1_c2_c3, <span class="k">&amp;</span>private_key);
+</code></pre></div>
+
+<h2 id="-cool-things-i-discovered-while-creating-this-project">Cool things I discovered while creating this project</h2>
+
+<p>Anyone who has implemented a cryptographic algorithm knows that it involves very large numbers. I started with the <a href="https://github.com/rust-num/num-bigint"><code>num-bigint</code></a> library, which worked very well at first. Then I discovered a pretty cool fork, <a href="https://github.com/dignifiedquire/num-bigint"><code>num-bigint-dig</code></a>, which implements many functions useful in cryptography, such as the <em>modular inverse</em> I use in my code.</p>
+
+<p>I also came across <a href="https://www.researchgate.net/publication/327950570_An_Implementation_of_Online_Voting_System_using_Okamoto-Uchiyama_Encryption_Scheme/link/5baedeaf92851ca9ed2e5b74/download">this pretty cool paper</a>, a PoC of a voting system using the Okamoto-Uchiyama cryptosystem.</p>
+</article>
+  </main>
+</body>
+</html>

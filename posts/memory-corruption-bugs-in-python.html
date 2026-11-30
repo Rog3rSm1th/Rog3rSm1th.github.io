@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Finding memory corruption bugs in Python C extensions :: Rog3rSm1th — blog</title>
+  <meta name="description" content="Writing a vulnerable module, then finding its bug with Atheris">
+  <meta property="og:description" content="Writing a vulnerable module, then finding its bug with Atheris">
+  <meta property="og:title" content="Finding memory corruption bugs in Python C extensions :: Rog3rSm1th — blog">
+  <meta property="og:site_name" content="Rog3rSm1th">
+  <meta property="og:type" content="article">
+  <meta property="article:published_time" content="2023-02-16">
+  <link rel="canonical" href="https://Rog3rSm1th.github.io/posts/memory-corruption-bugs-in-python.html">
+  <link rel="icon" href="../img/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="../img/apple-touch-icon.png">
+  <link rel="alternate" type="application/rss+xml" href="../index.xml" title="Rog3rSm1th">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="top">
+<p><a href="../index.html">antonin</a></p>
+<nav><a href="../index.html#about">about</a> <a href="../index.html#projects">projects</a> <a href="../index.html#archive">archive</a></nav>
+</header>
+  <main>
+<article>
+<h1>Finding memory corruption bugs in Python C extensions</h1>
+<p class="excerpt">Writing a vulnerable module, then finding its bug with Atheris</p>
+<p class="meta"><time datetime="2023-02-16">2023-02-16</time></p>
+
+<p>When I published <a href="https://github.com/Rog3rSm1th/frelatage">Frelatage</a> a year ago, I was often told: “<em>Why fuzz Python? There is nothing interesting to find in this language.</em>” When people think of fuzzing, they think of <strong>memory corruption</strong> vulnerabilities, and often assume that only C/C++ codebases can have them. However, many Python libraries are partly written in C, mostly for performance reasons.</p>
+
+<p>Here are some Python modules written at least partially in C, and therefore potentially vulnerable to memory corruption:</p>
+
+<ul>
+<li><a href="https://github.com/python-pillow/Pillow">Pillow</a></li>
+<li><a href="https://github.com/ultrajson/ultrajson">UltraJSON</a></li>
+<li>Most of the <a href="https://github.com/python/cpython/tree/main/Modules">Python built-in modules</a></li>
+</ul>
+
+<p>Table of contents:</p>
+
+<ol>
+<li><a href="#-create-a-demo-vulnerable-module">Creating a vulnerable demo module</a></li>
+<li><a href="#-finding-the-bug-with-a-fuzzer">Finding the bug with a fuzzer</a></li>
+<li><a href="#-conclusion">Conclusion</a></li>
+</ol>
+
+<h2 id="-create-a-demo-vulnerable-module">Creating a vulnerable demo module</h2>
+
+<p>Let’s start by writing a vulnerable Python module in C. This minimal example contains a <code>buffer_overflow_vulnerable</code> method which, as its name suggests, is vulnerable to a <strong>buffer overflow</strong>. It does only one thing: copy an arbitrary input into a 667-byte buffer, which overflows if the input and its null terminator exceed 667 bytes.</p>
+
+<div class="code"><pre tabindex="0"><code class="language-c"><span class="c">#include</span> <span class="c">&lt;stdio.h&gt;</span><span class="c">
+</span><span class="c">#include</span> <span class="c">&lt;Python.h&gt;</span><span class="c">
+</span>
+<span class="c">// A Method vulnerable to a buffer overflow.
+</span><span class="k">static</span> PyObject<span class="k">*</span> buffer_overflow_vulnerable(PyObject <span class="k">*</span>self, PyObject <span class="k">*</span>args) {
+    <span class="k">const</span> <span class="k">char</span><span class="k">*</span> input;
+    <span class="k">if</span> (<span class="k">!</span>PyArg_ParseTuple(args, <span class="s">"s"</span>, <span class="k">&amp;</span>input)) {
+        <span class="k">return</span> NULL;
+    }
+
+    <span class="c">/*  /!\ Buffer overflow /!\ */</span>
+    <span class="k">char</span> buffer[<span class="n">667</span>] <span class="k">=</span> {<span class="n">0</span>};
+    strcpy(buffer, input);
+
+    Py_RETURN_NONE;
+}
+
+<span class="c">// Method definition object for this extension
+</span><span class="k">static</span> PyMethodDef mymodule_methods[] <span class="k">=</span> { 
+    {   
+        <span class="s">"buffer_overflow_vulnerable"</span>, buffer_overflow_vulnerable, METH_VARARGS,
+        <span class="s">"Method vulnerable to a buffer overflow."</span>
+    },  
+    {NULL, NULL, <span class="n">0</span>, NULL}
+};
+
+<span class="c">// Module definition
+</span><span class="k">static</span> <span class="k">struct</span> PyModuleDef mymodule_definition <span class="k">=</span> { 
+    PyModuleDef_HEAD_INIT,
+    <span class="s">"mymodule"</span>,
+    <span class="s">"A Python module vulnerable to a buffer overflow, for demonstration purposes."</span>,
+    <span class="k">-</span><span class="n">1</span>, 
+    mymodule_methods
+};
+
+<span class="c">// Module initialization
+</span>PyMODINIT_FUNC PyInit_mymodule(<span class="k">void</span>) {
+    Py_Initialize();
+    <span class="k">return</span> PyModule_Create(<span class="k">&amp;</span>mymodule_definition);
+}
+</code></pre></div>
+
+<p>Then we create a <code>setup.py</code> file, which lets us use this C method from a Python module:</p>
+
+<div class="code"><pre tabindex="0"><code class="language-python"><span class="c">#!/usr/bin/env python3</span>
+<span class="c"># encoding: utf-8</span>
+
+<span class="k">from</span> setuptools <span class="k">import</span> setup, Extension
+
+mymodule <span class="k">=</span> Extension(<span class="s">'mymodule'</span>, sources <span class="k">=</span> [<span class="s">'mymodule.c'</span>])
+
+setup(name<span class="k">=</span><span class="s">'mymodule'</span>,
+      version<span class="k">=</span><span class="s">'0.1.0'</span>,
+      description<span class="k">=</span><span class="s">'A Python module vulnerable to a buffer overflow, for demonstration purposes.'</span>,
+      ext_modules<span class="k">=</span>[mymodule])
+</code></pre></div>
+
+<p>Now it’s time to build our module:</p>
+
+<div class="code"><pre tabindex="0"><code class="language-sh">pip3 install .
+</code></pre></div>
+
+<p>We test it in a Python interpreter, and it works very well:</p>
+
+<div class="code"><pre tabindex="0"><code class="language-python"><span class="k">&gt;&gt;&gt;</span> <span class="k">import</span> mymodule
+<span class="k">&gt;&gt;&gt;</span> mymodule<span class="k">.</span>buffer_overflow_vulnerable(<span class="s">"a"</span>)
+</code></pre></div>
+
+<p>Now comes the time to find this bug with a fuzzer.</p>
+
+<h2 id="-finding-the-bug-with-a-fuzzer">Finding the bug with a fuzzer</h2>
+
+<p>Fuzzing is one of the easiest ways to find this kind of vulnerability. There are several fuzzers for Python; here I chose to write the harness with <a href="https://github.com/google/atheris">Atheris</a>:</p>
+
+<div class="code"><pre tabindex="0"><code class="language-python"><span class="c">#!/usr/bin/env python3</span>
+
+<span class="k">import</span> atheris
+
+<span class="k">with</span> atheris<span class="k">.</span>instrument_imports():
+    <span class="k">import</span> mymodule 
+    <span class="k">import</span> sys
+
+<span class="k">def</span> fuzz_mymodule(input_bytes):
+    fdp <span class="k">=</span> atheris<span class="k">.</span>FuzzedDataProvider(input_bytes)
+    data <span class="k">=</span> fdp<span class="k">.</span>ConsumeString(sys<span class="k">.</span>maxsize)
+
+    <span class="k">try</span>:
+        mymodule<span class="k">.</span>buffer_overflow_vulnerable(data)
+    <span class="k">except</span>:
+        <span class="k">return</span>
+
+atheris<span class="k">.</span>Setup(sys<span class="k">.</span>argv, fuzz_mymodule)
+atheris<span class="k">.</span>Fuzz()
+</code></pre></div>
+
+<p>Note that Atheris only instruments Python code here: the C extension is built without coverage instrumentation, so the fuzzer finds this bug by luck rather than guidance. For real targets, build the extension with Clang and <code>-fsanitize=fuzzer-no-link,address</code>, as described in the Atheris documentation.</p>
+
+<p>I launch the fuzzer and, after a few very long seconds (3), a crash occurs:</p>
+
+<div class="code"><pre tabindex="0"><code class="language-text">*** buffer overflow detected ***: terminated
+==6746== ERROR: libFuzzer: deadly signal
+NOTE: libFuzzer has rudimentary signal handlers.
+      Combine libFuzzer with AddressSanitizer or similar for better crash reports.
+SUMMARY: libFuzzer: deadly signal
+MS: 4 InsertRepeatedBytes-InsertRepeatedBytes-CopyPart-CopyPart-; base unit: adc83b19e793491b1c6ea0fd8b46cd9f32e592fc
+artifact_prefix='./'; Test unit written to ./crash-854298749b437ea327679792bf9cc9addf5876e6
+</code></pre></div>
+
+<p>The input that crashed the method is 830 bytes long, more than the 667 bytes of our buffer:</p>
+
+<div class="code"><pre tabindex="0"><code class="language-sh">$ ~ wc ./crash-854298749b437ea327679792bf9cc9addf5876e6
+<span class="n">1</span>   <span class="n">0</span> <span class="n">830</span> ./crash-854298749b437ea327679792bf9cc9addf5876e6
+</code></pre></div>
+
+<h2 id="-conclusion">Conclusion</h2>
+
+<p>So we have proof that memory corruption vulnerabilities are not exclusive to C and C++ programs: they also affect Python, through its native extensions.</p>
+
+<p>Here are a few memory corruption vulnerabilities found in Python and its libraries:</p>
+
+<ul>
+<li><strong>CVE-2022-37454</strong>: <a href="https://mouha.be/sha-3-buffer-overflow/#:~:text=The%20vulnerability%20has%20been%20assigned,3%20implementation%20by%20its%20designers">a buffer overflow in the SHA-3 implementation</a></li>
+<li><strong>CVE-2020-35653</strong>: <a href="https://github.com/python-pillow/Pillow/pull/5174">a buffer over-read when decoding a malicious PCX image with Pillow</a></li>
+<li><strong>CVE-2021-45958</strong>: <a href="https://github.com/ultrajson/ultrajson/pull/504">a buffer overflow in UltraJSON</a></li>
+</ul>
+
+<p>Now you know what to fuzz to find vulnerabilities on still little-explored ground. Happy vulnerability hunting!</p>
+</article>
+  </main>
+</body>
+</html>

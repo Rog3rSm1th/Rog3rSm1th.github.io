@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My RISC-V development environment for programming and reverse engineering purposes :: Rog3rSm1th — blog</title>
+  <meta name="description" content="How I set up a RISC-V environment on my machine to develop assembly programs and analyze RISC-V Linux malware.">
+  <meta property="og:description" content="How I set up a RISC-V environment on my machine to develop assembly programs and analyze RISC-V Linux malware.">
+  <meta property="og:title" content="My RISC-V development environment for programming and reverse engineering purposes :: Rog3rSm1th — blog">
+  <meta property="og:site_name" content="Rog3rSm1th">
+  <meta property="og:type" content="article">
+  <meta property="article:published_time" content="2022-01-10">
+  <link rel="canonical" href="https://Rog3rSm1th.github.io/posts/set-up-risc-v-developpement-environment.html">
+  <link rel="icon" href="../img/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="../img/apple-touch-icon.png">
+  <link rel="alternate" type="application/rss+xml" href="../index.xml" title="Rog3rSm1th">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="top">
+<p><a href="../index.html">antonin</a></p>
+<nav><a href="../index.html#about">about</a> <a href="../index.html#projects">projects</a> <a href="../index.html#archive">archive</a></nav>
+</header>
+  <main>
+<article>
+<h1>My RISC-V development environment for programming and reverse engineering purposes</h1>
+<p class="excerpt">How I set up a RISC-V environment on my machine to develop assembly programs and analyze RISC-V Linux malware.</p>
+<p class="meta"><time datetime="2022-01-10">2022-01-10</time></p>
+
+<h2 id="-first-what-is-risc-v">First, what is RISC-V?</h2>
+
+<blockquote><p>RISC-V is an open standard instruction set architecture (ISA) that began as a project at UC Berkeley in 2010 and is based on established reduced instruction set computer (RISC) principles. Unlike most other ISA designs, RISC-V is provided under open source licenses that do not require fees to use.</p></blockquote>
+
+<p>This new architecture has many applications. Here are a few examples:</p>
+
+<ul>
+<li><a href="https://web.archive.org/web/20241014204424/https://riscv.org/news/2019/08/how-the-european-processor-initiative-is-leveraging-risc-v-for-the-future-of-supercomputing/">The European Processor Initiative (EPI), a European Union supercomputer project based on RISC-V</a></li>
+<li><a href="https://www.theregister.com/2021/06/08/iscas_2000_riscv_laptops/">2,000 RV64GC-based laptops planned by the end of 2022, announced in June 2021 by the Institute of Software of the Chinese Academy of Sciences</a></li>
+<li><a href="https://www.cnx-software.com/2018/02/27/greenwaves-gap8-is-a-low-power-risc-v-iot-processor-optimized-for-artificial-intelligence-applications/">A low-power RISC-V IoT processor optimized for artificial intelligence</a></li>
+<li><a href="https://pandaily.com/alibaba-announces-open-source-risc-v-based-xuantie-series-processors/">Alibaba’s open source RISC-V processors</a></li>
+</ul>
+
+<p>The growing presence of this architecture in highly critical installations led me to question its <em>security</em>.</p>
+
+<p>I will soon invest in a development board, but I didn’t have one when I wanted to start tinkering. So I set up a development environment on my <em>non-RISC-V machine</em>, which is the topic of this first publication about RISC-V systems: a setup to <strong>ease the development of assembly programs</strong> when you don’t have a RISC-V machine at home.</p>
+
+<p>Table of contents:</p>
+
+<ol>
+<li><a href="#-how-i-will-structure-my-setup">How I will structure my setup</a></li>
+<li><a href="#-download-a-debian-risc-v-64-bits-image">Downloading a 64-bit RISC-V Debian image</a></li>
+<li><a href="#-using-qemu-to-emulate-a-risc-v-machine">Using QEMU to emulate a RISC-V machine</a></li>
+<li><a href="#-creating-a-shared-directory-between-host-and-guest-machines">Sharing a directory between the host and guest machines</a></li>
+<li><a href="#-installing-debugging-and-compilation-tools">Installing debugging and compilation tools</a></li>
+<li><a href="#-demonstration">Demonstration</a></li>
+<li><a href="#-conclusion">Conclusion</a></li>
+<li><a href="#-to-go-further">To go further</a></li>
+</ol>
+
+<h2 id="-how-i-will-structure-my-setup">How I will structure my setup</h2>
+
+<p>I started by mapping out what I was going to need:</p>
+
+<ul>
+<li>A <strong>64-bit RISC-V Debian</strong> image, since I know this distribution quite well. Fedora also has <a href="https://fedoraproject.org/wiki/Architectures/RISC-V">a RISC-V version</a>.</li>
+<li>A folder for <strong>useful scripts</strong> that automate repetitive actions (compiling assembly code, launching the setup…).</li>
+<li>A <strong>shared folder</strong> between the host and guest machines.</li>
+<li>A folder for the <strong>assembly programs</strong> I write.</li>
+</ul>
+
+<p>Here is the directory tree of my project:</p>
+
+<div class="code"><pre tabindex="0"><code>RISC-V_Setup
+├── image      # Debian image
+├── scripts    # Useful scripts (run.sh, compile.sh...)
+├── share      # Directory shared between host and guest
+└── src        # RISC-V assembly code
+</code></pre></div>
+
+<h2 id="-download-a-debian-risc-v-64-bits-image">Downloading a 64-bit RISC-V Debian image</h2>
+
+<p>I create an <code>image</code> directory, download a pre-made 64-bit RISC-V Debian image into it and unzip it. Then I create an <em>overlay</em> disk on top of it: the guest only writes to the overlay, so the original image stays clean and can be restored by simply recreating the overlay.</p>
+
+<div class="code"><pre tabindex="0"><code>mkdir image
+wget "https://gitlab.com/api/v4/projects/giomasce%2Fdqib/jobs/artifacts/master/download?job=convert_riscv64-virt" \
+    -O ./image/debian-rv64.zip
+unzip ./image/debian-rv64.zip -d ./image
+
+qemu-img create -f qcow2 -b image.qcow2 -F qcow2 ./image/dqib_riscv64-virt/overlay.qcow2
+</code></pre></div>
+
+<p>The default credentials are <code>debian:debian</code> and <code>root:root</code>.</p>
+
+<h2 id="-using-qemu-to-emulate-a-risc-v-machine">Using QEMU to emulate a RISC-V machine</h2>
+
+<blockquote><p>From here on, my main machine is the <strong>host</strong> and the RISC-V machine emulated with QEMU is the <strong>guest</strong>.</p></blockquote>
+
+<p>We emulate a <strong>64-bit</strong> RISC-V processor using <a href="https://www.qemu.org/">QEMU</a>. This requires <code>qemu-system-riscv64</code>, as well as the OpenSBI firmware and the U-Boot image used below. On Debian 13, you can install all of them with <code>sudo apt-get install qemu-system-riscv qemu-utils opensbi u-boot-qemu</code> (on older releases, QEMU’s RISC-V emulator is in <code>qemu-system-misc</code>). It is also possible to emulate a 32-bit processor with <code>qemu-system-riscv32</code>.</p>
+
+<div class="code"><pre tabindex="0"><code class="language-bash">qemu-system-riscv64 <span class="n">\
+</span>    -machine virt <span class="n">\
+</span>    -cpu rv64 <span class="n">\
+</span>    -m 1G <span class="n">\
+</span>    -device virtio-net-device,netdev<span class="k">=</span>net <span class="n">\
+</span>    -netdev user,id<span class="k">=</span>net,hostfwd<span class="k">=</span>tcp::2222-:22 <span class="n">\
+</span>    -device virtio-blk-device,drive<span class="k">=</span>hd <span class="n">\
+</span>    -drive file<span class="k">=</span>./image/dqib_riscv64-virt/overlay.qcow2,if<span class="k">=</span>none,id<span class="k">=</span>hd <span class="n">\
+</span>    -bios /usr/lib/riscv64-linux-gnu/opensbi/generic/fw_jump.elf <span class="n">\
+</span>    -kernel /usr/lib/u-boot/qemu-riscv64_smode/uboot.elf <span class="n">\
+</span>    -append <span class="s">"root=LABEL=rootfs console=ttyS0"</span> <span class="n">\
+</span>    -nographic <span class="n">\
+</span>    -fsdev local,security_model<span class="k">=</span>passthrough,id<span class="k">=</span>fsdev0,path<span class="k">=</span>./share <span class="n">\
+</span>    -device virtio-9p-pci,id<span class="k">=</span>fs0,fsdev<span class="k">=</span>fsdev0,mount_tag<span class="k">=</span>hostshare
+</code></pre></div>
+
+<p>Some of these options need further explanation:</p>
+
+<dl>
+<dt><code>-cpu rv64</code></dt>
+<dd>Selects a 64-bit RISC-V CPU.</dd>
+<dt><code>-m 1G</code></dt>
+<dd>Allocates 1 GB of RAM to the guest machine. Adjust it to your needs and to the RAM you have available.</dd>
+<dt><code>-netdev user,id=net,hostfwd=tcp::2222-:22</code></dt>
+<dd>Makes port 22 of the guest accessible at <code>localhost:2222</code>, which lets us connect over SSH.</dd>
+<dt><code>-bios /usr/lib/riscv64-linux-gnu/opensbi/generic/fw_jump.elf</code></dt>
+<dd>The location of OpenSBI. Replace it with yours if needed, but make sure it’s the same configuration.</dd>
+<dt><code>-kernel /usr/lib/u-boot/qemu-riscv64_smode/uboot.elf</code></dt>
+<dd>The path of my U-Boot image.</dd>
+<dt><code>-append "root=LABEL=rootfs console=ttyS0"</code></dt>
+<dd>Adds extra options to the kernel command line.</dd>
+<dt><code>-nographic</code></dt>
+<dd>Disables graphical output, so that QEMU is a simple command-line application.</dd>
+<dt><code>-fsdev local,security_model=passthrough,id=fsdev0,path=./share</code><br><code>-device virtio-9p-pci,id=fs0,fsdev=fsdev0,mount_tag=hostshare</code></dt>
+<dd>Create a common folder between the host and guest machines.</dd>
+</dl>
+
+<h2 id="-creating-a-shared-directory-between-host-and-guest-machines">Sharing a directory between the host and guest machines</h2>
+
+<p>Some people use <code>scp</code> to exchange files between their host and guest machines. I propose a different method: a <strong>shared folder</strong>.</p>
+
+<figure class="diagram"><svg aria-label="RISC-V setup: the host machine (./share) and the guest machine (/mnt/share) both connect to the share directory" role="img" viewbox="0 0 500 220" width="500"><defs><marker id="a" markerheight="8" markerwidth="8" orient="auto-start-reverse" refx="7" refy="4" viewbox="0 0 8 8"><path d="M0 0L8 4L0 8"></path></marker></defs><rect class="group" height="200" width="480" x="10" y="10"></rect><text class="dim" x="250" y="28">RISC-V Setup</text><rect class="" height="34" rx="3" width="150" x="55.0" y="53"></rect><text x="130" y="70">Host-Machine</text><rect class="" height="34" rx="3" width="150" x="295.0" y="53"></rect><text x="370" y="70">Guest-Machine</text><rect class="" height="34" rx="3" width="170" x="165.0" y="158"></rect><text x="250" y="175">Share-directory</text><path d="M130 87L215 156" marker-end="url(#a)"></path><path d="M370 87L285 156" marker-end="url(#a)"></path><text class="dim" x="118" y="125">./share</text><text class="dim" x="390" y="125">/mnt/share</text></svg></figure>
+
+<p>We run this script on the guest machine:</p>
+
+<div class="code"><pre tabindex="0"><code class="language-bash">SHARED_FOLDER<span class="k">=</span><span class="s">"/mnt/share"</span>
+
+<span class="c">#  Create shared folder</span>
+mkdir <span class="s">${</span>SHARED_FOLDER<span class="s">}</span>
+mount -t 9p -o trans<span class="k">=</span>virtio,version<span class="k">=</span>9p2000.L hostshare <span class="s">${</span>SHARED_FOLDER<span class="s">}</span>
+</code></pre></div>
+
+<p>The contents of <code>./share</code> on the host and <code>/mnt/share</code> on the guest are now the same.</p>
+
+<h2 id="-installing-debugging-and-compilation-tools">Installing debugging and compilation tools</h2>
+
+<p>For reverse engineering, I sometimes need a debugger to analyze the behavior of a binary. I am familiar with <strong>GDB</strong> and <strong>Radare2</strong>, so I will show you how to use both.</p>
+
+<p>On Debian, the easiest way is to install the RISC-V cross toolchain packages. They contain a <strong>compiler</strong> (GCC), an <strong>assembler</strong> and a <strong>linker</strong>, while <code>gdb-multiarch</code> is our favorite <strong>debugger</strong> (GDB) with RISC-V support, and <code>qemu-user</code> lets us run RISC-V binaries directly on the host. You can also build the <a href="https://github.com/riscv-collab/riscv-gnu-toolchain">RISC-V GNU toolchain</a> from source.</p>
+
+<div class="code"><pre tabindex="0"><code>sudo apt-get install gcc-riscv64-linux-gnu binutils-riscv64-linux-gnu gdb-multiarch qemu-user
+</code></pre></div>
+
+<h3 id="gdb">GDB</h3>
+
+<p>To debug a RISC-V binary on the host, run it under QEMU’s user-mode emulation with a GDB stub, then attach to it from another terminal:</p>
+
+<div class="code"><pre tabindex="0"><code>$ ~ qemu-riscv64 -g 1234 ./binary
+$ ~ gdb-multiarch -ex "target remote :1234" ./binary
+</code></pre></div>
+
+<h3 id="gcc">GCC</h3>
+
+<p>To compile a binary for the RISC-V architecture:</p>
+
+<div class="code"><pre tabindex="0"><code class="language-bash">$ ~ riscv64-linux-gnu-gcc -g -static -o binary binary.c
+</code></pre></div>
+
+<h3 id="radare2">Radare2</h3>
+
+<p><a href="https://github.com/radareorg/radare2">Radare2</a> is pretty cool for working with RISC-V binaries, since it has <strong>built-in RISC-V support</strong>. You can analyze a binary simply by running it as usual:</p>
+
+<div class="code"><pre tabindex="0"><code class="language-bash">$ ~ r2 ./riscv-binary
+</code></pre></div>
+
+<h2 id="-demonstration">Demonstration</h2>
+
+<p>Here is a quick reminder of how my setup is organized:</p>
+
+<div class="code"><pre tabindex="0"><code>RISC-V_Setup
+├── share      # Directory shared between host and guest
+├── src        # RISC-V assembly code
+└── ...
+</code></pre></div>
+
+<p>We write our assembly code in <code>./src</code> and compile it into <code>./share</code> to access it from the guest machine. Let’s start with <code>program.s</code>, a basic RISC-V program that prints “Hello World!” to the standard output (we must start somewhere :D):</p>
+
+<div class="code"><pre tabindex="0"><code class="language-risc-v">#
+# Risc-V Assembler program to print "Hello World!"
+# to stdout.
+#
+# a0-a2 - parameters to linux function services
+# a7 - linux function number
+#
+
+.global _start      # Provide program starting address to linker
+
+# Setup the parameters to print hello world
+# and then call Linux to do it.
+
+_start: addi  a0, x0, 1      # 1 = StdOut
+        la    a1, helloworld # load address of helloworld
+        addi  a2, x0, 13     # length of our string
+        addi  a7, x0, 64     # linux write system call
+        ecall                # Call linux to output the string
+
+# Setup the parameters to exit the program
+# and then call Linux to do it.
+
+        addi    a0, x0, 0   # Use 0 return code
+        addi    a7, x0, 93  # Service command code 93 terminates
+        ecall               # Call linux to terminate the program
+
+.data
+helloworld:      .ascii "Hello World!\n"
+</code></pre></div>
+
+<p>Next, we compile this code for a 64-bit RISC-V architecture from our host machine, using two tools:</p>
+
+<ul>
+<li><code>riscv64-linux-gnu-as</code> to assemble the program</li>
+<li><code>riscv64-linux-gnu-ld</code> to link the object file into an executable</li>
+</ul>
+
+<p>I wrote a bash script, stored in <code>./scripts</code>, to do the job automatically:</p>
+
+<div class="code"><pre tabindex="0"><code class="language-bash"><span class="c">#!/bin/bash
+</span>
+ASSEMBLY_DIR<span class="k">=</span><span class="s">"</span><span class="k">$(</span>dirname $0<span class="k">)</span><span class="s">/../src"</span>
+SHARE_DIR<span class="k">=</span><span class="s">"</span><span class="k">$(</span>dirname $0<span class="k">)</span><span class="s">/../share"</span>
+
+riscv64-linux-gnu-as -march<span class="k">=</span>rv64imac -o <span class="s">${</span>SHARE_DIR<span class="s">}</span>/program.o <span class="s">${</span>ASSEMBLY_DIR<span class="s">}</span>/program.s
+riscv64-linux-gnu-ld -o <span class="s">${</span>SHARE_DIR<span class="s">}</span>/program <span class="s">${</span>SHARE_DIR<span class="s">}</span>/program.o
+rm <span class="s">${</span>SHARE_DIR<span class="s">}</span>/program.o
+chmod +x <span class="s">${</span>SHARE_DIR<span class="s">}</span>/program
+</code></pre></div>
+
+<p>We launch it:</p>
+
+<div class="code"><pre tabindex="0"><code class="language-bash">$ ~ ./scripts/compile.sh
+</code></pre></div>
+
+<p>We now have an executable named <code>program</code> in <code>/mnt/share</code> on the guest machine. Let’s test it:</p>
+
+<div class="code"><pre tabindex="0"><code class="language-bash">debian@debian:/mnt/share$ ./program
+Hello World!
+</code></pre></div>
+
+<p>And it’s working! We can now debug the binary on the host machine with <code>gdb-multiarch</code> or Radare2.</p>
+
+<h2 id="-conclusion">Conclusion</h2>
+
+<p>My goal was to help those who would like to write RISC-V assembly or do reverse engineering from a Linux environment, without having a RISC-V machine. My complete setup, with installation instructions, is available on <a href="https://github.com/Rog3rSm1th/RISC-V-Setup">GitHub</a>.</p>
+
+<p>If you have any questions or corrections, you can reach me at <a href="mailto:r0g3r5@protonmail.com">r0g3r5@protonmail.com</a>. You can also follow me on <a href="https://x.com/rgrsmth">X</a>, even if I am very (very) inactive.</p>
+
+<p>I hope I helped you, or taught you something :D</p>
+
+<figure><img src="../img/honest-work.jpg" alt="Meme: &quot;It ain&#x27;t much, but it&#x27;s honest work&quot;" width="800" height="450" loading="lazy"></figure>
+
+<h2 id="-to-go-further">To go further</h2>
+
+<ul>
+<li><a href="https://medium.com/swlh/risc-v-assembly-for-beginners-387c6cd02c49">A good introduction to RISC-V assembly programming, by Erik Engheim</a></li>
+<li><a href="https://github.com/riscv-non-isa/riscv-asm-manual">RISC-V Assembly Programmer’s Manual</a></li>
+<li><a href="https://danielmangum.com/posts/risc-v-bytes-qemu-gdb/">Debugging a RISC-V binary, by Daniel Mangum</a></li>
+</ul>
+</article>
+  </main>
+</body>
+</html>

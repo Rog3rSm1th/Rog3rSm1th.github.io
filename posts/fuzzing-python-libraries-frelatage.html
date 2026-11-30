@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fuzzing Pillow with Frelatage to find bugs and vulnerabilities :: Rog3rSm1th — blog</title>
+  <meta name="description" content="How I used Frelatage to fuzz one of the most used Python libraries and found bugs.">
+  <meta property="og:description" content="How I used Frelatage to fuzz one of the most used Python libraries and found bugs.">
+  <meta property="og:title" content="Fuzzing Pillow with Frelatage to find bugs and vulnerabilities :: Rog3rSm1th — blog">
+  <meta property="og:site_name" content="Rog3rSm1th">
+  <meta property="og:type" content="article">
+  <meta property="article:published_time" content="2022-03-18">
+  <link rel="canonical" href="https://Rog3rSm1th.github.io/posts/fuzzing-python-libraries-frelatage.html">
+  <link rel="icon" href="../img/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="../img/apple-touch-icon.png">
+  <link rel="alternate" type="application/rss+xml" href="../index.xml" title="Rog3rSm1th">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="top">
+<p><a href="../index.html">antonin</a></p>
+<nav><a href="../index.html#about">about</a> <a href="../index.html#projects">projects</a> <a href="../index.html#archive">archive</a></nav>
+</header>
+  <main>
+<article>
+<h1>Fuzzing Pillow with Frelatage to find bugs and vulnerabilities</h1>
+<p class="excerpt">How I used Frelatage to fuzz one of the most used Python libraries and found bugs.</p>
+<p class="meta"><time datetime="2022-03-18">2022-03-18</time></p>
+
+<h2 id="-what-is-fuzzing">What is fuzzing?</h2>
+
+<p><em>Fuzzing</em>, or <em>fuzz testing</em>, is an effective way to find bugs and vulnerabilities in software. The program doing the testing is the <em>fuzzer</em> (for example <a href="https://github.com/google/AFL">AFL</a>, <a href="https://github.com/google/honggfuzz">honggfuzz</a> or <a href="https://github.com/xmendez/wfuzz">wfuzz</a>) and the program being tested is the <em>target</em>. A fuzzer feeds random inputs to the target while observing its behavior. Whenever the target crashes, the fuzzer reports the input that caused it as a bug or a <em>crash</em>.</p>
+
+<p>This method has proven its value many times in vulnerability research, as these articles and videos show:</p>
+
+<ul>
+<li><a href="https://blog.cloudflare.com/a-gentle-introduction-to-linux-kernel-fuzzing/">Fuzzing the Linux kernel with AFL</a></li>
+<li><a href="https://lcamtuf.blogspot.com/2014/11/pulling-jpegs-out-of-thin-air.html">Pulling JPEGs out of thin air</a> (THE article that got me interested in fuzzing)</li>
+<li><a href="https://www.youtube.com/watch?v=IOTTqRT8tf0">Fuzzing the Google V8 JavaScript engine with Dharma</a></li>
+<li><a href="https://bananamafia.dev/post/gb-fuzz/">Fuzzing a Game Boy emulator with AFL++</a></li>
+</ul>
+
+<p>A few weeks ago, I immersed myself in this new world. After spending a lot of time playing with AFL++, honggfuzz and Atheris, I felt like writing my own fuzzer, first to learn, then to find vulnerabilities. A few nights of code later, Frelatage was born.</p>
+
+<h2 id="-frelatage">Frelatage</h2>
+
+<p>Frelatage is a coverage-based fuzzing library for Python code.</p>
+
+<ul>
+<li>It is a <strong>mutation-based</strong> fuzzer: it generates new inputs by slightly modifying a seed input, for example by duplicating or altering part of it.</li>
+<li>It is a <strong>greybox</strong> fuzzer: it uses lightweight instrumentation to measure the <strong>coverage</strong> of each input, without the heavyweight program analysis or constraint solving of a whitebox fuzzer. Inputs that increase coverage are reused for further fuzzing, which lets it reach deeper into the program.</li>
+</ul>
+
+<h3 id="-influences">Influences</h3>
+
+<p>Frelatage was inspired by other fuzzers, including AFL/AFL++, Atheris and PythonFuzz. Its purpose is to gather their best features into a new tool to efficiently fuzz Python applications and libraries.</p>
+
+<p>Table of contents:</p>
+
+<ol>
+<li><a href="#-how-it-works">How it works</a></li>
+<li><a href="#-setting-up-our-fuzzing-environment">Setting up our fuzzing environment</a></li>
+<li><a href="#-writing-the-fuzzing-harness">Writing the fuzzing harness</a></li>
+<li><a href="#-running-the-fuzzer">Running the fuzzer</a></li>
+<li><a href="#-triaging-the-crashes-reports">Triaging the crash reports</a></li>
+<li><a href="#-upcoming-features">Upcoming features</a></li>
+</ol>
+
+<h2 id="-how-it-works">How it works</h2>
+
+<p>Frelatage uses a <em>genetic algorithm</em> to generate mutations that cover as much code as possible. A fuzzing cycle can be roughly summarized as follows:</p>
+
+<figure class="diagram"><svg aria-label="Frelatage fuzzing cycle: mutations 1 to n are input to the fuzzed function; reports are generated, ranked, and the n best are selected and mutated into the next cycle" role="img" viewbox="0 0 650 575" width="650"><defs><marker id="a" markerheight="8" markerwidth="8" orient="auto-start-reverse" refx="7" refy="4" viewbox="0 0 8 8"><path d="M0 0L8 4L0 8"></path></marker></defs><rect class="group" height="90" width="630" x="10" y="10"></rect><text class="dim" x="325" y="26">Cycle mutations</text><rect class="" height="34" rx="3" width="130" x="20.0" y="48"></rect><text x="85" y="65">Mutation 1</text><path d="M85 82L277.0 168" marker-end="url(#a)"></path><rect class="" height="34" rx="3" width="130" x="180.0" y="48"></rect><text x="245" y="65">Mutation 2</text><path d="M245 82L309.0 168" marker-end="url(#a)"></path><rect class="" height="34" rx="3" width="130" x="340.0" y="48"></rect><text x="405" y="65">Mutation ...</text><path d="M405 82L341.0 168" marker-end="url(#a)"></path><rect class="" height="34" rx="3" width="130" x="500.0" y="48"></rect><text x="565" y="65">Mutation n</text><path d="M565 82L373.0 168" marker-end="url(#a)"></path><text class="dim" x="325" y="130">input</text><rect class="key" height="34" rx="3" width="170" x="240.0" y="170"></rect><text x="325" y="187">Fuzzed function</text><path d="M325 204L325 237" marker-end="url(#a)"></path><rect class="" height="34" rx="3" width="200" x="225.0" y="238"></rect><text x="325" y="255">Generate reports</text><path d="M325 272L325 305" marker-end="url(#a)"></path><rect class="" height="34" rx="3" width="200" x="225.0" y="306"></rect><text x="325" y="323">Rank reports</text><path d="M325 340L325 373" marker-end="url(#a)"></path><rect class="" height="34" rx="3" width="200" x="225.0" y="374"></rect><text x="325" y="391">Select n best reports</text><text class="dim" x="325" y="440">mutate</text><rect class="group" height="90" width="630" x="10" y="475"></rect><text class="dim" x="325" y="548">Next cycle mutations</text><rect class="" height="34" rx="3" width="130" x="20.0" y="493"></rect><text x="85" y="510">Mutation 1</text><path d="M277.0 409L85 492" marker-end="url(#a)"></path><rect class="" height="34" rx="3" width="130" x="180.0" y="493"></rect><text x="245" y="510">Mutation 2</text><path d="M309.0 409L245 492" marker-end="url(#a)"></path><rect class="" height="34" rx="3" width="130" x="340.0" y="493"></rect><text x="405" y="510">Mutation ...</text><path d="M341.0 409L405 492" marker-end="url(#a)"></path><rect class="" height="34" rx="3" width="130" x="500.0" y="493"></rect><text x="565" y="510">Mutation n</text><path d="M373.0 409L565 492" marker-end="url(#a)"></path></svg></figure>
+
+<h2 id="-setting-up-our-fuzzing-environment">Setting up our fuzzing environment</h2>
+
+<h3 id="-installing-frelatage">Installing Frelatage</h3>
+
+<p>The package is available on <a href="https://pypi.org/project/frelatage/">PyPI</a> and can be installed with pip:</p>
+
+<div class="code"><pre tabindex="0"><code class="language-text">pip3 install frelatage
+</code></pre></div>
+
+<h3 id="-the-project-structure">The project structure</h3>
+
+<div class="code"><pre tabindex="0"><code class="language-bash"><span class="c"># Create the main folder</span>
+mkdir pillow_fuzz
+cd pillow_fuzz
+
+<span class="c"># Create the input file folder</span>
+mkdir in
+<span class="c"># Create the dictionary folder</span>
+mkdir dict
+<span class="c"># Create the fuzzing harness file</span>
+touch pillow_fuzzer.py
+</code></pre></div>
+
+<p>We now have the following tree:</p>
+
+<div class="code"><pre tabindex="0"><code>pillow_fuzz
+├── dict
+├── in
+└── pillow_fuzzer.py
+</code></pre></div>
+
+<h3 id="-creation-of-a-corpus">Creating a corpus</h3>
+
+<blockquote><p>A <strong>corpus</strong> is a set of inputs for a fuzz target. In most contexts, it refers to a set of minimal test inputs that generate maximal code coverage.</p></blockquote>
+
+<p>Since Pillow is an image processing library, we need a corpus of images to reach satisfactory code coverage and help the fuzzer find interesting paths. According to the <a href="https://pillow.readthedocs.io/en/stable/handbook/image-file-formats.html">official documentation</a>, the following formats are fully supported: BMP, DDS, DIB, EPS, GIF, ICNS, ICO, IM, JPEG, JPEG 2000, MSP, PCX, PNG, PPM, SGI, SPIDER, TGA, TIFF, WebP and XBM.</p>
+
+<blockquote><p>A <strong>fuzzing harness</strong> is a test case or a particular test target.</p></blockquote>
+
+<p>To make fuzzing more efficient, it may be worth writing a separate harness for each format, with its own corpus and dictionary.</p>
+
+<p>In this article, we will focus on <strong>JPEG</strong>: it is one of the most widespread formats and, along with PNG and GIF, one of the easiest to find a corpus for. Pre-made corpora are freely available; we will use <a href="https://github.com/strongcourage/fuzzing-corpus/tree/master/jpg">this one</a>:</p>
+
+<div class="code"><pre tabindex="0"><code><span class="c"># Download the corpus</span>
+git clone --depth <span class="n">1</span> https://github.com/strongcourage/fuzzing-corpus
+
+<span class="c"># Merge all subfolders into the ./in folder</span>
+cp fuzzing-corpus/jpg/*/* ./in
+rm -rf fuzzing-corpus
+</code></pre></div>
+
+<h3 id="-dictionary-based-optimizations">Dictionary-based optimization</h3>
+
+<p>A JPEG image is a sequence of segments, each beginning with a marker: a <code>0xFF</code> byte followed by a byte indicating the kind of marker.</p>
+
+<figure><img src="../img/jpeg-format.png" alt="Structure of a JPEG file" width="1539" height="1091" loading="lazy"><figcaption>Structure of a JPEG file</figcaption></figure>
+
+<p>We will use <a href="https://github.com/Rog3rSm1th/Frelatage/blob/main/dictionaries/jpeg.dict">this dictionary</a>, written for AFL by Michal Zalewski, and save it in <code>./dict</code>, the default dictionary folder:</p>
+
+<div class="code"><pre tabindex="0"><code class="language-text">#
+# AFL dictionary for JPEG images
+# ------------------------------
+#
+# Created by Michal Zalewski
+#
+
+header_jfif="JFIF\x00"
+header_jfxx="JFXX\x00"
+
+section_ffc0="\xff\xc0"
+section_ffc2="\xff\xc2"
+section_ffc4="\xff\xc4"
+section_ffd0="\xff\xd0"
+section_ffd8="\xff\xd8"
+section_ffd9="\xff\xd9"
+section_ffda="\xff\xda"
+section_ffdb="\xff\xdb"
+section_ffdd="\xff\xdd"
+section_ffe0="\xff\xe0"
+section_ffe1="\xff\xe1"
+section_fffe="\xff\xfe"
+</code></pre></div>
+
+<h2 id="-writing-the-fuzzing-harness">Writing the fuzzing harness</h2>
+
+<p>Our fuzzing harness goes in <code>pillow_fuzzer.py</code>:</p>
+
+<div class="code"><pre tabindex="0"><code class="language-python"><span class="k">import</span> frelatage
+<span class="k">from</span> PIL <span class="k">import</span> Image
+<span class="k">from</span> PIL <span class="k">import</span> ImageFile
+
+<span class="c"># Allow PIL to load truncated images</span>
+ImageFile<span class="k">.</span>LOAD_TRUNCATED_IMAGES <span class="k">=</span> True
+
+<span class="c"># The function we want to fuzz</span>
+<span class="k">def</span> jpeg_fuzz_pillow(image):
+    <span class="c"># Open and decode the image (open() alone only reads the header)</span>
+    Image<span class="k">.</span>open(image)<span class="k">.</span>load()
+    <span class="k">return</span>
+
+<span class="c"># Load the corpus</span>
+jpeg_corpus <span class="k">=</span> frelatage<span class="k">.</span>load_corpus(directory<span class="k">=</span><span class="s">"./"</span>)
+<span class="c"># Initialize the fuzzer</span>
+f <span class="k">=</span> frelatage<span class="k">.</span>Fuzzer(jpeg_fuzz_pillow, [jpeg_corpus])
+<span class="c"># Launch the fuzzing process</span>
+f<span class="k">.</span>fuzz()
+</code></pre></div>
+
+<h2 id="-running-the-fuzzer">Running the fuzzer</h2>
+
+<p>I designed Frelatage to be highly configurable, so several settings can be changed through environment variables:</p>
+
+<dl>
+<dt><code>FRELATAGE_DICTIONARY_ENABLE</code></dt>
+<dd>Enable the use of mutations based on dictionary elements. Values: <code>1</code> to enable, <code>0</code> otherwise. Default: <code>1</code>.</dd>
+<dt><code>FRELATAGE_TIMEOUT_DELAY</code></dt>
+<dd>Delay in seconds after which a function will return a TimeoutError. Values: <code>1</code> to <code>20</code>. Default: <code>2</code>.</dd>
+<dt><code>FRELATAGE_INPUT_FILE_TMP_DIR</code></dt>
+<dd>Temporary folder where input files are stored. Values: absolute path to a folder, e.g. <code>/tmp/custom_dir</code>. Default: <code>/tmp/frelatage</code>.</dd>
+<dt><code>FRELATAGE_INPUT_MAX_LEN</code></dt>
+<dd>Maximum size of an input variable in bytes. Values: <code>4</code> to <code>1000000</code>. Default: <code>4094</code>.</dd>
+<dt><code>FRELATAGE_MAX_THREADS</code></dt>
+<dd>Maximum number of simultaneous threads. Values: <code>8</code> to <code>50</code>. Default: <code>8</code>.</dd>
+<dt><code>FRELATAGE_MAX_CYCLES_WITHOUT_NEW_PATHS</code></dt>
+<dd>Number of cycles without new paths found after which we go to the next stage. Values: <code>10</code> to <code>50000</code>. Default: <code>5000</code>.</dd>
+<dt><code>FRELATAGE_INPUT_DIR</code></dt>
+<dd>Directory containing the initial input files. Must be relative to the path of the fuzzing file. Values: relative path to a folder, e.g. <code>./in</code>. Default: <code>./in</code>.</dd>
+<dt><code>FRELATAGE_DICTIONARY_DIR</code></dt>
+<dd>Default directory for dictionaries. Must be relative to the path of the fuzzing file. Values: relative path to a folder, e.g. <code>./dict</code>. Default: <code>./dict</code>.</dd>
+</dl>
+
+<p>We start by configuring our fuzzer:</p>
+
+<div class="code"><pre tabindex="0"><code class="language-bash">export FRELATAGE_DICTIONARY_ENABLE<span class="k">=</span><span class="n">1</span>
+export FRELATAGE_TIMEOUT_DELAY<span class="k">=</span><span class="n">2</span>
+export FRELATAGE_INPUT_FILE_TMP_DIR<span class="k">=</span><span class="s">"/tmp/frelatage"</span>
+export FRELATAGE_INPUT_MAX_LEN<span class="k">=</span><span class="n">4096</span>
+export FRELATAGE_MAX_THREADS<span class="k">=</span><span class="n">8</span>
+export FRELATAGE_MAX_CYCLES_WITHOUT_NEW_PATHS<span class="k">=</span><span class="n">5000</span>
+export FRELATAGE_INPUT_DIR<span class="k">=</span><span class="s">"./in"</span>
+export FRELATAGE_DICTIONARY_DIR<span class="k">=</span><span class="s">"./dict"</span>
+</code></pre></div>
+
+<p>Then we launch it:</p>
+
+<div class="code"><pre tabindex="0"><code class="language-bash">python3 pillow_fuzzer.py
+</code></pre></div>
+
+<figure><img src="../img/frelatage-running.gif" alt="Frelatage fuzzing Pillow" width="728" height="184" loading="lazy"><figcaption>Frelatage fuzzing Pillow</figcaption></figure>
+
+<p>Fuzzing can take from a <strong>few hours</strong> to <strong>several days</strong>, depending on the new paths found along the way.</p>
+
+<h2 id="-triaging-the-crashes-reports">Triaging the crash reports</h2>
+
+<p>Now comes the less pleasant part: triaging the crashes.</p>
+
+<blockquote><p><strong>Crash triage</strong> means examining each crash found by Frelatage to determine whether it is worth investigating (for security researchers, whether it is likely due to a vulnerability) and, if so, what its root cause is. This can be very time-consuming if the fuzzer has found dozens or hundreds of crashes, which is likely after several hours or days.</p></blockquote>
+
+<p>Each crash is saved in the output folder (<code>./out</code> by default), in a folder named <code>id:&lt;crash ID&gt;,err:&lt;error type&gt;,err_file:&lt;error file&gt;,err_pos:&lt;err_pos&gt;</code>, where:</p>
+
+<ul>
+<li><code>id</code> is the crash number, <em>e.g. 000001</em></li>
+<li><code>err</code> is the type of error triggered, <em>e.g. OSError, AttributeError</em></li>
+<li><code>err_file</code> is the file in which the error occurred, <em>e.g. image</em></li>
+<li><code>err_pos</code> is the line where the error occurred, <em>e.g. 34</em></li>
+</ul>
+
+<p>The report directory contains the files passed as arguments, and looks like this:</p>
+
+<div class="code"><pre tabindex="0"><code>out
+├── id:&lt;crash ID&gt;,err:&lt;error type&gt;,err_file:&lt;error file&gt;,err_pos:&lt;err_pos&gt;
+│   ├── input
+│   ├── 0
+│   │   └── &lt;inputfile1&gt;
+│   └── ...
+└── ...
+</code></pre></div>
+
+<p>Expect a lot of noise: Pillow raises exceptions such as <code>UnidentifiedImageError</code> or <code>OSError</code> by design when it receives an invalid image. These are not bugs, so filter them out first and focus on unexpected exceptions, hangs and crashes of the interpreter itself.</p>
+
+<figure><img src="../img/frelatage-reports.png" alt="Examples of reports generated by Frelatage" width="542" height="458" loading="lazy"><figcaption>Examples of reports generated by Frelatage</figcaption></figure>
+
+<h3 id="-read-a-report">Reading a report</h3>
+
+<p>Inputs are serialized with the <code>pickle</code> module before being saved in <code>&lt;report_folder&gt;/input</code>, so they must be deserialized to be read. <a href="https://github.com/Rog3rSm1th/Frelatage/blob/main/scripts/read_report.py">This script</a> does it:</p>
+
+<div class="code"><pre tabindex="0"><code class="language-bash">./read_report.py input
+
+<span class="k">{</span><span class="s">'input'</span>: <span class="k">[{</span><span class="s">'value'</span>: <span class="s">'/tmp/frelatage/0/0/0e8ef3773a13824c42f021c1af856c351effa6a2-2'</span>, <span class="s">'file'</span>: True<span class="k">}]}</span>
+</code></pre></div>
+
+<h2 id="-upcoming-features">Upcoming features</h2>
+
+<p>Frelatage is still in active development, so what is written above may (will?) change as I work on making it even more effective. Here is what I plan to implement in the next few weeks:</p>
+
+<ul>
+<li>The possibility to use different dictionaries for each input</li>
+<li>A crash triage system</li>
+<li>A more colorful interface (who wants to work with dull tools?)</li>
+</ul>
+
+<p>The best way to keep up with Frelatage is to follow the <a href="https://github.com/Rog3rSm1th/Frelatage">GitHub repo</a>.</p>
+
+<h2 id="-thanks-for-reading">Thanks for reading!</h2>
+
+<p>For more information or suggestions, you can contact me at <a href="mailto:r0g3r5@protonmail.com">r0g3r5@protonmail.com</a>, or on <a href="https://x.com/rgrsmth">X</a>.</p>
+</article>
+  </main>
+</body>
+</html>
