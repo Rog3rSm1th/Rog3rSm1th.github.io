@@ -14,7 +14,7 @@ body {
 /* faded landscape behind the top of every page */
 body::before {
   content: ""; position: absolute; z-index: -1; top: 0; left: 50%; width: 100vw; height: 28rem; transform: translateX(-50%);
-  background: url(img/landscape.png) top center / max(900px, 100%) auto no-repeat; opacity: .16; pointer-events: none;
+  background: url(img/landscape.png) top center / max(900px, 100%) auto no-repeat; opacity: .34; pointer-events: none;
   -webkit-mask-image: linear-gradient(#000 30%, transparent); mask-image: linear-gradient(#000 30%, transparent);
   image-rendering: pixelated;
 }
@@ -25,6 +25,8 @@ a:hover, a:focus-visible { background: var(--ink); color: #fff; }
 
 .top { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: baseline; justify-content: space-between; margin-bottom: 4.5rem; }
 .top h1, .top p { margin: 0; font-size: 1.5rem; font-weight: bold; }
+.top :is(h1, p) a:is(:hover, :focus-visible) { background: none; color: inherit; text-decoration-thickness: .15em; }
+.avatar { width: 2.75rem; height: 2.75rem; margin-right: .75rem; border-radius: 50%; vertical-align: middle; }
 .top nav { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
 section { margin-bottom: 4rem; }
 section h2 { margin: 0 0 1rem; font-size: 2rem; line-height: 1.2; text-transform: lowercase; }
